@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 import logging
+from zoneinfo import ZoneInfo
 
 import voluptuous as vol
 
@@ -34,7 +35,7 @@ async def async_setup_entry(hass: HomeAssistant, config: ConfigEntry[RuntimeData
     quick_code = config.data[KEY_CODE]
     user_prefix = config.data[KEY_USER_PREFIX]
     logger.info(f"Selenium url: {selenium_url}, code: {quick_code}, user prefix: {user_prefix}")
-    client = Client(selenium_url, quick_code, user_prefix)
+    client = Client(selenium_url, quick_code, user_prefix, ZoneInfo(hass.config.time_zone))
     coordinator = TBankUpdateCoordinator(hass, config, client, user_prefix)
 
     await coordinator.async_config_entry_first_refresh()

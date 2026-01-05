@@ -1,6 +1,7 @@
 import logging
 from types import MappingProxyType
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import voluptuous as vol
 
@@ -54,7 +55,7 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> Client:
 
     Data has the keys from STEP_USER_DATA_SCHEMA with values provided by the user.
     """
-    client = Client(data[KEY_SELENIUM_URL], "0000", data[KEY_USER_PREFIX])
+    client = Client(data[KEY_SELENIUM_URL], "0000", data[KEY_USER_PREFIX], ZoneInfo(hass.config.time_zone))
     await hass.async_add_executor_job(client.testConnection)
     return client
 
@@ -139,7 +140,7 @@ class TBankConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         config_entry: config_entries.ConfigEntry = self.hass.config_entries.async_get_entry(
-            self.context["entry_id"]
+            self.context["entry_id"] # type: ignore
         )
         _LOGGER.info(f"Reconfiguration started. Existing data: {config_entry.data}")
         self.reconfig_entry = config_entry

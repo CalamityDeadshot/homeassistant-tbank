@@ -1,5 +1,7 @@
 """Selenium + T-Bank client."""
 
+from calendar import monthrange
+from datetime import UTC, datetime, tzinfo
 import json
 import logging
 
@@ -21,7 +23,7 @@ class Client():
 
     BASE_URL = "https://tbank.ru"
 
-    def __init__(self, selenium, code, user: str) -> None:
+    def __init__(self, selenium, code, user: str, timezone: tzinfo) -> None:
         self.selenium_url: str = selenium
         self.code: str = code
         driver_options = Options()
@@ -32,6 +34,7 @@ class Client():
         driver_options.add_argument(f"--user-data-dir=user-data-{user}")
         self.driver_options = driver_options
         self.driver: webdriver.Remote | None = None
+        self.timezone: tzinfo = timezone
 
     def testConnection(self):
         try:
@@ -156,9 +159,11 @@ class Client():
         totalUsd = sum(a["money"]["amount"] for a in filter(lambda a: a["type"] != "Credit" and a["money"]["currency"] == "USD", accountData))
         self.debugPrint(f"\n Total: {totalRub} RUB, {totalUsd} USD")
         self.debugPrint(json.dumps(investmentsData))
+        spending = self.getOperationsHistogram(session_id)
         data = {
             "bank": accountData,
             "investments": investmentsData,
+            "spending": spending,
             "totalRub": totalRub
         }
         # print(json.dumps(data))
@@ -183,14 +188,21 @@ class Client():
             raise SessionError
 
         def accountMapping(account):
-            return {
+            type = account["accountType"]
+            money = account["moneyAmount"]["value"]
+            data = {
                 "name": account["name"],
-                "type": account["accountType"],
+                "type": type,
                 "money": {
-                    "amount": account["moneyAmount"]["value"],
+                    "amount": money,
                     "currency": account["moneyAmount"]["currency"]["name"]
                 }
             }
+            if type == "Credit":
+                credit_limit = account["creditLimit"]["value"]
+                data["money"]["credit_limit"] = credit_limit
+                data["money"]["debt"] = credit_limit - money
+            return data
 
         return list(map(accountMapping, response["payload"]))
 
@@ -274,6 +286,63 @@ class Client():
         response = account_request.json()
         real_positions = filter(lambda p: p["securityType"] != "virtual_stock", response["portfolios"][0]["positions"])
         return list(map(positionMapping, real_positions))
+
+    def getOperationsHistogram(self, session_id):
+        month_start, month_end = _current_month_unix(self.timezone)
+        self.debugPrint(f"Requesting operations historgam in [{month_start}, {month_end}]")
+        request = requests.get(
+            url="https://www.tbank.ru/api/common/v1/operations_histogram",
+            params={
+                "sessionId": session_id,
+                "period": "month",
+                "start": month_start,
+                "end": month_end,
+                "timeZone": datetime.now(self.timezone).strftime("%z"),
+                "config": "allNotInner",
+                "groupBy": "spendingCategory"
+            },
+            timeout=10
+        )
+        request.raise_for_status()
+        response = request.json()
+
+        self.debugPrint(json.dumps(response))
+
+        spending = response["payload"]["spending"]
+        def mapSpendingCategories(category):
+            display = category["spendingCategory"]
+            return {
+                "id": display["icon"].split('-c1')[0],
+                "display": {
+                    "name": display["name"],
+                    "color": display["baseColor"],
+                },
+                "money": {
+                    "currency": category["amount"]["currency"]["name"],
+                    "amount": category["amount"]["value"]
+                }
+            }
+        self.debugPrint(f"Last reset: {datetime.fromtimestamp(month_start / 1000)}")
+        return {
+            "money": spending["summary"] if spending["summary"] else 0,
+            "categories": list(map(mapSpendingCategories, spending["intervals"][0]["aggregated"])) if spending["intervals"][0]["aggregated"] else [],
+            "start": datetime.fromtimestamp(month_start / 1000, tz=self.timezone)
+        }
+
+
+def _current_month_unix(timezone: tzinfo) -> tuple[int, int]:
+    logger.info(f"Current time zone: {timezone}")
+    today = datetime.now(timezone)
+    year, month = today.year, today.month
+
+    start_of_month = datetime(year, month, 1, tzinfo=timezone)
+    _, last_day = monthrange(year, month)
+    end_of_month = datetime(year, month, last_day, 23, 59, 59, 999000, tzinfo=timezone)
+
+    return (
+        int(start_of_month.timestamp() * 1000),
+        int(end_of_month.timestamp() * 1000)
+    )
 
 class SessionError(HomeAssistantError):
     """Could not obtain a viable T-Bank session."""
