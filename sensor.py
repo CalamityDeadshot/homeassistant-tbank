@@ -1,7 +1,11 @@
 from datetime import datetime
 from typing import Any
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -20,6 +24,11 @@ async def async_setup_entry(
 ):
     logger.info(f"async_setup_entry for sensors. Config: {config_entry}")
     coordinator = config_entry.runtime_data.coordinator
+    def add_entities(money_ids: list[str], spending_ids: list[str]):
+        if (money_ids):
+            async_add_entities([MoneySensor(coordinator, entity_id, config_entry.runtime_data.user_prefix) for entity_id in money_ids])
+        if (spending_ids):
+            async_add_entities([SpendingSensor(coordinator, entity_id, config_entry.runtime_data.user_prefix) for entity_id in spending_ids])
 
     async_add_entities(
         [
@@ -30,6 +39,7 @@ async def async_setup_entry(
             for entity_id in coordinator.spending_lookup
         ]
     )
+    coordinator.add_entities = add_entities
 
 
 class MoneySensor(CoordinatorEntity[TBankUpdateCoordinator], SensorEntity):
@@ -57,7 +67,7 @@ class MoneySensor(CoordinatorEntity[TBankUpdateCoordinator], SensorEntity):
     def device_class(self) -> str | None:
         """Return device class."""
         # https://developers.home-assistant.io/docs/core/entity/sensor/#available-device-classes
-        return None
+        return SensorDeviceClass.MONETARY
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -100,14 +110,13 @@ class MoneySensor(CoordinatorEntity[TBankUpdateCoordinator], SensorEntity):
 
     @property
     def native_unit_of_measurement(self) -> str | None:
-        """Return unit of temperature."""
-        return self.data["attributes"]["unit_of_measurement"]
+        return self.data["attributes"]["currency"]
 
     @property
     def state_class(self) -> str | None:
         """Return state class."""
         # https://developers.home-assistant.io/docs/core/entity/sensor/#available-state-classes
-        return SensorStateClass.MEASUREMENT
+        return SensorStateClass.TOTAL
 
     @property
     def unique_id(self) -> str:
@@ -138,6 +147,7 @@ class SpendingSensor(CoordinatorEntity[TBankUpdateCoordinator], SensorEntity):
         super().__init__(coordinator)
         self.entity_id = entity_id
         self.data = coordinator.spending_lookup[entity_id]
+        logger.info(f"Created sensor {entity_id}: {self.data}")
         self.entry_id = entry_id
 
     @callback
@@ -179,7 +189,7 @@ class SpendingSensor(CoordinatorEntity[TBankUpdateCoordinator], SensorEntity):
     @property
     def name(self) -> str:
         """Return the name of the sensor."""
-        return "Spending"
+        return self.data["friendly_name"]
 
     @property
     def last_reset(self) -> datetime:
@@ -187,7 +197,7 @@ class SpendingSensor(CoordinatorEntity[TBankUpdateCoordinator], SensorEntity):
 
     @property
     def icon(self) -> str:
-        return f"mdi:currency-{self.data['currency']['name'].lower()}"
+        return f"mdi:currency-{self.data['currency']["name"].lower()}"
 
     @property
     def native_value(self) -> int | float:
@@ -198,8 +208,7 @@ class SpendingSensor(CoordinatorEntity[TBankUpdateCoordinator], SensorEntity):
 
     @property
     def native_unit_of_measurement(self) -> str | None:
-        """Return unit of temperature."""
-        return self.data["unit_of_measurement"]
+        return self.data['currency']["name"]
 
     @property
     def state_class(self) -> str | None:
@@ -218,9 +227,7 @@ class SpendingSensor(CoordinatorEntity[TBankUpdateCoordinator], SensorEntity):
     def extra_state_attributes(self):
         """Return the extra state attributes."""
         # Add any additional attributes you want on your sensor.
-        return {
-            "categories": self.data["categories"]
-        }
+        return self.data["attributes"]
 
     @property
     def suggested_display_precision(self) -> int | None:

@@ -1,5 +1,6 @@
 from datetime import timedelta
 import logging
+from types import FunctionType
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -14,11 +15,13 @@ _LOGGER = logging.getLogger(__name__)
 
 class TBankUpdateCoordinator(DataUpdateCoordinator):
     data: dict[str, Any]
-    money_lookup: dict[str, dict[str, Any]]
-    spending_lookup: dict[str, dict[str, Any]]
+    money_lookup: dict[str, dict[str, Any]] = {}
+    spending_lookup: dict[str, dict[str, Any]] = {}
+
+    add_entities: FunctionType | None = None
 
     def __init__(
-        self, ha: HomeAssistant, config: ConfigEntry, client: Client, user_prefix: str
+        self, ha: HomeAssistant, config: ConfigEntry, client: Client, user_prefix: str,
     ):
         super().__init__(
             ha,
@@ -44,9 +47,14 @@ class TBankUpdateCoordinator(DataUpdateCoordinator):
         so entities can quickly look up their data.
         """
         try:
+            prev_money_sensors = set(self.money_lookup.keys())
+            prev_spending_sensors = set(self.spending_lookup.keys())
             self.data = await self.hass.async_add_executor_job(self.client.run)
             self.money_lookup = _construct_money_lookup(self.data, self.user_prefix)
             self.spending_lookup = _construct_spending_lookup(self.data, self.user_prefix)
+            new_money_sensors = set(self.money_lookup.keys()) - prev_money_sensors
+            new_spending_sensors = set(self.spending_lookup.keys()) - prev_spending_sensors
+            await self._create_new_sensors(new_money_sensors, new_spending_sensors)
         except SessionError as err:
             raise ConfigEntryAuthFailed from err
         except Exception as err:
@@ -55,6 +63,10 @@ class TBankUpdateCoordinator(DataUpdateCoordinator):
 
         return self.money_lookup
 
+    async def _create_new_sensors(self, money_ids, spending_ids):
+        if not self.add_entities:
+            return
+        self.add_entities(money_ids, spending_ids)
 
 
 def _prefix(entity_id: str, user_prefix: str) -> str:
@@ -244,12 +256,32 @@ def _construct_spending_lookup(data: dict, user_prefix: str) -> dict[str, dict[s
     spending = data["spending"]
     lookup: dict[str, dict[str, Any]] = {}
 
-    lookup[f"sensor.{_prefix("money_spending", user_prefix)}"] = {
+    category_entities = []
+
+    for category in spending["categories"]:
+        sensor_id = f"money_spending_{category["id"]}"
+        full_sensor_id = f"sensor.{_prefix(sensor_id, user_prefix)}"
+        lookup[full_sensor_id] = {
+            "state": category["money"]["amount"],
+            "currency": category["money"]["currency"],
+            "friendly_name": category["display"]["name"],
+            "last_reset": spending["start"],
+            "attributes": {
+                "color": f"#{category["display"]["color"]}"
+            }
+        }
+        category_entities.append(full_sensor_id)
+
+    name = ("Total spending" if user_prefix in {"", "root"}
+    else f"Total spending ({user_prefix})")
+    lookup[f"sensor.{_prefix("money_total_spending", user_prefix)}"] = {
         "state": spending["money"]["value"],
         "currency": spending["money"]["currency"],
-        "categories": spending["categories"],
-        "unit_of_measurement": spending["money"]["currency"]["name"],
-        "last_reset": spending["start"]
+        "friendly_name": name,
+        "last_reset": spending["start"],
+        "attributes": {
+            "children": category_entities
+        }
     }
 
     return lookup

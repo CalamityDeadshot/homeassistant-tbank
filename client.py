@@ -312,13 +312,13 @@ class Client():
         def mapSpendingCategories(category):
             display = category["spendingCategory"]
             return {
-                "id": display["icon"].split('-c1')[0],
+                "id": display["icon"].split('-c')[0],
                 "display": {
                     "name": display["name"],
                     "color": display["baseColor"],
                 },
                 "money": {
-                    "currency": category["amount"]["currency"]["name"],
+                    "currency": category["amount"]["currency"],
                     "amount": category["amount"]["value"]
                 }
             }
@@ -326,7 +326,7 @@ class Client():
         return {
             "money": spending["summary"] if spending["summary"] else 0,
             "categories": list(map(mapSpendingCategories, spending["intervals"][0]["aggregated"])) if spending["intervals"][0]["aggregated"] else [],
-            "start": datetime.fromtimestamp(month_start / 1000, tz=self.timezone)
+            "start": datetime.fromtimestamp((month_start - 1) / 1000, tz=self.timezone)
         }
 
 
